@@ -1,0 +1,65 @@
+# Builds the atlas's driver and visits the apps of macOS on the Macs that GitHub offers as standard runners: what does the accessibility tree say about each of their states?
+# Started by hand only (Actions, Atlas, Run workflow). One job for each kind of Mac and each part, five at a time, 20 minutes at most.
+# Every Mac is new and empty, does this one job and is thrown away. What stays is an artifact with one JSON a state, small pictures and an index.
+name: Atlas
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: Which kind of Mac
+        type: choice
+        options: [macos-26, macos-15, xcode-27, macos-15-intel, macos-26-intel, all]
+        default: macos-26
+      part:
+        description: Which part of the apps (node atlas/places.js says what is in each)
+        type: choice
+        options: ['1', '2', '3', '4', '5', '6', all]
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: atlas
+  cancel-in-progress: false
+jobs:
+  mac:
+    name: ${{ matrix.kind }}, part ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        kind: ${{ fromJSON(inputs.kinds == 'all' && '["macos-15","macos-26","xcode-27","macos-15-intel","macos-26-intel"]' || format('["{0}"]', inputs.kinds)) }}
+        part: ${{ fromJSON(inputs.part == 'all' && '["1","2","3","4","5","6"]' || format('["{0}"]', inputs.part)) }}
+    runs-on: ${{ matrix.kind }}
+    timeout-minutes: 20
+    # The steps before the upload may take 17 minutes together, so the upload always gets its turn.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+      - name: Build
+        id: build
+        timeout-minutes: 3
+        run: ./run.sh build atlas
+      - name: Visit the apps
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        env:
+          PART: ${{ matrix.part }}
+        run: ./run.sh atlas "$PART"
+      # From here on everything runs whatever happened before.
+      - name: Index
+        if: always()
+        timeout-minutes: 1
+        run: ./run.sh index | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: atlas-${{ matrix.kind }}-${{ matrix.part }}
+          path: atlas-results
+          if-no-files-found: warn
+          retention-days: 30
+      # Red only means: a right is missing or no state was written down. What there is, is in the artifact all the same.
+      - name: Is anything missing?
+        if: always()
+        run: node atlas/index.js atlas-results --missing

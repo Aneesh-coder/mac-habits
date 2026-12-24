@@ -18,6 +18,12 @@ func json(_ object: Any) -> String {
 }
 func say(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
 
+/// Real clicks and other apps only on a machine that GitHub made for this one job, or where somebody says that it is there for tests.
+func forTests() -> Bool {
+    let e = ProcessInfo.processInfo.environment
+    return (e["GITHUB_ACTIONS"] == "true" && e["RUNNER_ENVIRONMENT"] == "github-hosted") || CommandLine.arguments.contains("--this-mac-is-only-for-tests")
+}
+
 /// Values that a scene tries for one habit at one place.
 struct Plan { let scene, habit, place, unit: String, values: [Double] }
 /// One of these values, to be tried now.

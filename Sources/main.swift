@@ -4,12 +4,6 @@ let words = Array(CommandLine.arguments.dropFirst())
 func value(_ name: String) -> String? { words.firstIndex(of: "--" + name).flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil } }
 setvbuf(stdout, nil, _IOLBF, 0)
 
-/// Real clicks and other apps only on a machine that GitHub made for this one job, or where somebody says that it is there for tests.
-func forTests() -> Bool {
-    let e = ProcessInfo.processInfo.environment
-    return (e["GITHUB_ACTIONS"] == "true" && e["RUNNER_ENVIRONMENT"] == "github-hosted") || words.contains("--this-mac-is-only-for-tests")
-}
-
 switch words.first {
 case "windows": runWindows(quiet: words.contains("quiet"))
 case "busy":
