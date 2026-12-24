@@ -166,7 +166,7 @@ final class TestWindows: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 }
 func runWindows(quiet: Bool) -> Never {
-    let app = NSApplication.shared, windows = TestWindows(quiet: quiet)
+    keepAwake(); let app = NSApplication.shared, windows = TestWindows(quiet: quiet)
     app.setActivationPolicy(quiet ? .accessory : .regular); app.delegate = windows
     withExtendedLifetime(windows) { app.run() }
     exit(0)

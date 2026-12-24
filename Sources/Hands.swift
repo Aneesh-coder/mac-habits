@@ -8,40 +8,41 @@ enum Hands {
     static var inside: Windows?
     static var insideWindow = "kit"
 
-    static func mouse(_ type: CGEventType, _ p: CGPoint, clicks: Int = 1) {
+    /// Gives back the moment just before macOS got it, or no number when there was nothing to send.
+    @discardableResult static func mouse(_ type: CGEventType, _ p: CGPoint, clicks: Int = 1) -> Double {
         if let w = inside {
-            if type != .mouseMoved { w.order(["do": "event", "kind": type == .leftMouseDown ? "down" : "up", "window": insideWindow, "x": p.x, "y": p.y, "n": clicks]) }
-            return
+            let t = now(); if type != .mouseMoved { w.order(["do": "event", "kind": type == .leftMouseDown ? "down" : "up", "window": insideWindow, "x": p.x, "y": p.y, "n": clicks]) }
+            return t
         }
-        let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
-        e?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)); e?.post(tap: .cghidEventTap)
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return .nan }
+        e.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)); let t = now(); e.post(tap: .cghidEventTap); return t
     }
-    /// Gives back when the button really went down and up again: on a busy Mac a press can last longer than it was meant to.
+    /// Gives back when the button really went down and up again.
     @discardableResult static func click(_ p: CGPoint, hold: Double, clicks: Int = 1, move: Bool = true) -> (down: Double, up: Double) {
-        if move { mouse(.mouseMoved, p); wait(4) }
-        let t = now(); mouse(.leftMouseDown, p, clicks: clicks); wait(hold); let u = now(); mouse(.leftMouseUp, p, clicks: clicks); return (t, u)
-    }
-    /// Was the time kept? Asked by Results.tried for every try.
-    static func kept(_ real: Double, _ meant: Double, within: Double = 4) -> Bool { real - meant < within }
-    /// Gives back when the key went up again.
-    @discardableResult static func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], hold: Double = 8) -> Double {
-        var up = 0.0
-        for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down); e?.flags = flags; up = now(); e?.post(tap: .cghidEventTap)
-            if down { wait(hold) }
+        Hand.does {
+            if move { mouse(.mouseMoved, p); Hand.wait(4) }
+            let down = mouse(.leftMouseDown, p, clicks: clicks); Hand.wait(until: down + hold); return (down, mouse(.leftMouseUp, p, clicks: clicks))
         }
-        return up
+    }
+    /// Gives back when the key really went down and up again.
+    @discardableResult static func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], hold: Double = 8) -> (down: Double, up: Double) {
+        func half(_ down: Bool) -> Double {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return .nan }
+            e.flags = flags; let t = now(); e.post(tap: .cghidEventTap); return t
+        }
+        return Hand.does { let down = half(true); Hand.wait(until: down + hold); return (down, half(false)) }
     }
     static let codes: [Character: CGKeyCode] = ["a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "i": 34, "j": 38, "k": 40, "l": 37]
-    /// The first `n` letters of the alphabet, one every `every` ms. Gives back the pauses, as Results.tried wants them: from one letter to the next, and before the first one if it was meant to come `after` ms after `from`.
-    @discardableResult static func letters(_ n: Int, every: Double, hold: Double = 1, after: Double = 0, from: Double? = nil) -> [(meant: Double, real: Double)] {
-        var pauses: [(meant: Double, real: Double)] = [], last = from
-        for c in typedLetters.prefix(n) {
-            let t = now(); if let last { pauses.append((pauses.isEmpty && from != nil ? after : every, t - last)) }; last = t
-            if let w = inside { w.order(["do": "event", "kind": "key", "window": insideWindow, "text": String(c)]) } else { key(codes[c]!, hold: hold) }
-            wait(every - (now() - t))
+    /// The first `n` letters of the alphabet, one every `every` ms, the first one at the moment `from` or at once. Gives back when each of them went down.
+    @discardableResult static func letters(_ n: Int, every: Double, hold: Double = 1, from: Double? = nil) -> [Double] {
+        Hand.does {
+            var times: [Double] = []
+            for c in typedLetters.prefix(n) {
+                if let next = times.last.map({ $0 + every }) ?? from { Hand.wait(until: next) }
+                if let w = inside { times.append(now()); w.order(["do": "event", "kind": "key", "window": insideWindow, "text": String(c)]) } else { times.append(key(codes[c]!, hold: hold).down) }
+            }
+            return times
         }
-        return pauses
     }
 }
 
@@ -84,6 +85,13 @@ func windowsOnScreen(_ pid: pid_t, layer: Int? = 0) -> [(id: UInt32, frame: CGRe
     }
 }
 
+/// Whose window lies on top at this place, among the ordinary ones? The list goes from the front to the back.
+func ownerOnTop(at p: CGPoint) -> pid_t? {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).first { w in
+        w[kCGWindowLayer as String] as? Int == 0 && (w[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?.contains(p) == true
+    }?[kCGWindowOwnerPID as String] as? pid_t
+}
+
 /// The other program with the test windows, and what it told us.
 final class Windows {
     private let process = Process(), into = Pipe(), out = Pipe()
@@ -94,8 +102,9 @@ final class Windows {
     init?(quiet: Bool) {
         process.executableURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]); process.arguments = ["windows"] + (quiet ? ["quiet"] : [])
         process.standardInput = into; process.standardOutput = out
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in self?.got(h.availableData) }
         do { try process.run() } catch { return nil }
+        let pipe = out.fileHandleForReading, reader = Thread { [weak self] in while true { let data = pipe.availableData; if data.isEmpty { return }; self?.got(data) } }
+        reader.qualityOfService = .userInteractive; reader.start()
         guard let first = next(20_000, { $0["e"] as? String == "ready" }) else { process.terminate(); return nil }
         learn(first)
     }

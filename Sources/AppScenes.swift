@@ -55,10 +55,22 @@ struct Apps {
         guard let window = Tree.windows(app.processIdentifier).first else { return }
         let keys = (1...6).compactMap { n in Tree.called(window, ["\(n)", Apps.words[n]]).flatMap { Tree.frame($0) } }.map { CGPoint(x: $0.midX, y: $0.midY) }
         guard keys.count == 6 else { results.note("calculator", "keys not in the tree"); return }
-        func clear() { for _ in 0..<2 { Hands.key(53); wait(60) }; until(800, every: 10) { digits(window).count <= 1 } }
-        // First what is quickly done, so that a short scene has it, too.
+        func clear() { for _ in 0..<2 { Hands.key(53); rest(60) }; until(800, every: 10) { digits(window).count <= 1 } }
+        for t in results.turns(Bench.rowHolds.map { Bench.row + String(Int($0)) }, "calculator") where !late {
+            clear()
+            let hold = Double(t.habit.dropFirst(Bench.row.count))!
+            let real = Hand.does { () -> [(down: Double, up: Double)] in
+                var all: [(down: Double, up: Double)] = []
+                for k in keys { Hands.mouse(.mouseMoved, k); Hand.wait(until: all.last.map { $0.up + t.x } ?? now() + 4); all.append(Hands.click(k, hold: hold, move: false)) }
+                return all
+            }
+            func inOrder() -> Int { var next = 1; for c in digits(window) { if c.wholeNumberValue == next { next += 1 } }; return min(6, next - 1) }
+            rest(60); until(700, every: 15) { inOrder() == 6 }
+            results.tried(t, real: zip(real.dropFirst(), real).map { $0.down - $1.up }, hold: real.map { $0.up - $0.down }, sent: 6, arrived: inOrder())
+        }
+        // Then how late the display and the tree are, if there is time left.
         for _ in 0..<6 where !late {
-            clear(); wait(250)
+            clear(); rest(250)
             guard let r = Tree.frame(window)?.insetBy(dx: 12, dy: 12) else { results.note("calculator", "window not in the tree"); break }
             let top = CGRect(x: r.minX, y: r.minY + 20, width: r.width, height: r.height * 0.18)
             // The key itself lights up when it is pressed, so only the place of the display is looked at.
@@ -74,16 +86,6 @@ struct Apps {
             if let s = seen { results.time("late.tree", "calculator", s - t.up) } else { results.note("calculator", "display not in the tree") }
             if let d = drawn { results.time("late.picture", "calculator", d - t.up) } else if old != nil { results.note("calculator", "picture never showed it") }
         }
-        for t in results.turns(Bench.rowHolds.map { Bench.row + String(Int($0)) }, "calculator") where !late {
-            clear()
-            let hold = Double(t.habit.dropFirst(Bench.row.count))!; var pauses: [(meant: Double, real: Double)] = [], up: Double?
-            for k in keys {
-                Hands.mouse(.mouseMoved, k); if up != nil { wait(t.x) }
-                let real = Hands.click(k, hold: hold, move: false); if let up { pauses.append((t.x, real.down - up)) }; pauses.append((hold, real.up - real.down)); up = real.up
-            }
-            wait(700); var next = 1; for c in digits(window) { if c.wholeNumberValue == next { next += 1 } }
-            results.tried(t, pauses: pauses, sent: 6, arrived: min(6, next - 1))
-        }
     }
 
     // MARK: TextEdit
@@ -95,13 +97,13 @@ struct Apps {
         func box() -> String? { (Tree.read(Tree.app(pid), "AXFocusedWindow").map { $0 as! AXUIElement }).flatMap { w in Tree.find(w) { Tree.text($0, "AXRole") == "AXTextArea" } }.map { Tree.text($0, "AXValue") } }
         // Once only looking, so that the time of the window isn't mixed up with the time of the letters; then with letters.
         for turn in [nil] + results.turns(["keys.after.window"], "textedit").map({ Optional($0) }) where !late {
-            let before = windowsOnScreen(pid).count, t = now(), order = Hands.key(45, .maskCommand); var pauses: [(meant: Double, real: Double)] = []
-            if let turn { wait(turn.x); pauses = Hands.letters(8, every: 12, after: turn.x, from: order) }
+            let before = windowsOnScreen(pid).count, t = now()
+            let real = Hand.does { () -> (from: Double, to: [Double]) in let order = Hands.key(45, .maskCommand); return (order.up, turn.map { Hands.letters(8, every: 12, from: order.up + $0.x) } ?? []) }
             guard let there = until(3000, { windowsOnScreen(pid).count > before }) else { results.note("textedit", "no new window"); continue }
-            wait(500)
-            if let turn { results.tried(turn, pauses: pauses, sent: 8, arrived: rightLetters(box() ?? "")) } else { results.time("window.opens", "textedit", there - t) }
+            rest(500)
+            if let turn { results.tried(turn, real: [real.to[0] - real.from], beside: [Beside(meant: 12, real: between(real.to), most: nil)], sent: 8, arrived: rightLetters(box() ?? "")) } else { results.time("window.opens", "textedit", there - t) }
             // Empty the box first, so that closing asks nothing.
-            Hands.key(0, .maskCommand); wait(40); Hands.key(51); wait(80); Hands.key(13, .maskCommand); until(1500, every: 10) { windowsOnScreen(pid).count <= before }
+            Hands.key(0, .maskCommand); rest(40); Hands.key(51); rest(80); Hands.key(13, .maskCommand); until(1500, every: 10) { windowsOnScreen(pid).count <= before }
         }
     }
 
@@ -112,7 +114,7 @@ struct Apps {
         let pid = app.processIdentifier, before = windowsOnScreen(pid).count, t = now()
         NSWorkspace.shared.open(folder)
         guard let there = until(8000, { windowsOnScreen(pid).count > before }) else { results.note("finder", "no window"); return }
-        results.time("window.opens", "finder", there - t); wait(200); Tree.raise(pid)
+        results.time("window.opens", "finder", there - t); rest(200); Tree.raise(pid)
         // Each view of the Finder writes a file's name somewhere else.
         func called(_ e: AXUIElement, _ start: String) -> Bool { ["AXTextField", "AXStaticText", "AXImage"].contains(Tree.text(e, "AXRole")) && ["AXValue", "AXFilename", "AXTitle", "AXDescription"].contains { Tree.text(e, $0).hasPrefix(start) } }
         func names(_ start: String = "habit-") -> [AXUIElement] { Tree.windows(pid).first.map { w in Tree.all(w, most: 900).filter { called($0, start) } } ?? [] }
@@ -120,12 +122,13 @@ struct Apps {
         for t in results.turns(["double.opens"], "finder") where !late {
             guard let row = names("habit-0folder").first, let r = Tree.frame(row) else { results.note("finder", "folder not in the tree"); break }
             let title = Tree.windows(pid).first.map { Tree.text($0, "AXTitle") }, p = CGPoint(x: r.midX, y: r.midY)
-            let one = Hands.click(p, hold: 40); wait(t.x); let two = Hands.click(p, hold: 40, clicks: 2, move: false)
+            let gap = Hand.does { () -> Double in let one = Hands.click(p, hold: 40); Hand.wait(until: one.up + t.x); return Hands.click(p, hold: 40, clicks: 2, move: false).down - one.down - 40 }
             let opened = until(1500, every: 10) { Tree.windows(pid).first.map { Tree.text($0, "AXTitle") } != title }
-            results.tried(t, pauses: [(40, one.up - one.down), (t.x, two.down - one.up)], arrived: opened == nil ? 0 : 1)
-            if opened != nil { Hands.key(33, .maskCommand); wait(700) } else { wait(700) }
+            results.tried(t, real: [gap], arrived: opened == nil ? 0 : 1)
+            if opened != nil { Hands.key(33, .maskCommand) }
+            rest(700)
         }
-        Hands.key(13, .maskCommand); wait(300)
+        Hands.key(13, .maskCommand); rest(300)
     }
 
     // MARK: System Settings, looking only: nothing in there is clicked.
@@ -168,17 +171,18 @@ struct Apps {
             _ = got("/forget"); Hands.click(later, hold: 40)
             // A look at the tree here reads the whole window.
             var seen: Double?; until(4000, every: 2) { if results.look("tree", "web", { part("Fresh") != nil }) { seen = now() }; return seen != nil }
-            wait(100)
+            rest(100)
             // The answer takes a moment, too: it was right in the middle between question and answer. The page's own word comes over the network, so the tree can have been quicker; that is no time.
             let asked = now(), ago = got("/events")["freshAgo"] as? Double, answered = now()
             if let s = seen, let ago { let ms = s - ((asked + answered) / 2 - ago); if ms >= 0 { results.time("late.tree", "web", ms) } else { results.note("web", "the tree had it before the page's word arrived") } } else { results.note("safari", "new part never in the tree") }
-            Hands.click(later, hold: 40); wait(400)
+            Hands.click(later, hold: 40); rest(400)
         }
         for t in results.turns(["click.hold", "click.gap.other"], "web") where !late {
             _ = got("/forget")
-            if t.habit == "click.hold" { let real = Hands.click(a, hold: t.x); wait(220); results.tried(t, pauses: [(t.x, real.up - real.down)], arrived: clicks().contains("alpha") ? 1 : 0); continue }
-            let one = Hands.click(a, hold: 40); Hands.mouse(.mouseMoved, b); wait(t.x); let two = Hands.click(b, hold: 40, move: false); wait(300); let c = clicks()
-            results.tried(t, pauses: [(t.x, two.down - one.up)], sent: 2, arrived: (c.contains("alpha") ? 1 : 0) + (c.contains("beta") ? 1 : 0))
+            if t.habit == "click.hold" { let real = Hands.click(a, hold: t.x); rest(220); results.tried(t, real: [real.up - real.down], arrived: clicks().contains("alpha") ? 1 : 0); continue }
+            let gap = Hand.does { () -> Double in let one = Hands.click(a, hold: 40); Hands.mouse(.mouseMoved, b); Hand.wait(until: one.up + t.x); return Hands.click(b, hold: 40, move: false).down - one.up }
+            rest(300); let c = clicks()
+            results.tried(t, real: [gap], sent: 2, arrived: (c.contains("alpha") ? 1 : 0) + (c.contains("beta") ? 1 : 0))
         }
     }
 }

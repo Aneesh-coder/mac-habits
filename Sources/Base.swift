@@ -2,19 +2,15 @@ import AppKit
 
 /// Milliseconds since the Mac started, the same clock that macOS stamps its events with.
 func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
-/// Waits exactly: sleeps the most of it and turns in a circle for the last millisecond.
-func wait(_ ms: Double) {
-    guard ms > 0 else { return }
-    let end = now() + ms
-    if ms > 2 { usleep(useconds_t((ms - 1.5) * 1000)) }
-    while now() < end {}
-}
+/// Rests at least so long. It can become a little more, so it is only for pauses that no try is about. What has to be exact waits in the hand (Hand.wait).
+func rest(_ ms: Double) { if ms > 0 { usleep(useconds_t(ms * 1000)) } }
 /// Each scene has its own time. After `sceneEnd` it begins no new try, 10 s later nothing in it waits any more, and whoever watches this program (measure.js) ends it 15 s after that.
 var sceneEnd = Double.infinity
 /// Looks again and again until it is true. Gives back the time, or nil when it took too long.
 @discardableResult func until(_ limit: Double, every: Double = 2, _ true_: () -> Bool) -> Double? {
     let end = min(now() + limit, sceneEnd + 10_000)
-    repeat { if true_() { return now() }; wait(every) } while now() < end
+    // Next to nothing between two looks is not slept, so that `late.*` is as exact as the looks are quick.
+    repeat { if true_() { return now() }; if every > 2 { rest(every) } else { let next = now() + every; while now() < next {} } } while now() < end
     return nil
 }
 func json(_ object: Any) -> String {
@@ -26,14 +22,17 @@ func say(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf
 struct Plan { let scene, habit, place, unit: String, values: [Double] }
 /// One of these values, to be tried now.
 struct Turn { let habit, place, unit: String, x: Double }
+/// Pauses in a try that it is not about, but that have to be right all the same: what they were meant to be, what they really were, and from when on the try says nothing any more (without `most`: when one isn't near what was meant).
+struct Beside { let meant: Double, real: [Double], most: Double? }
+/// The pauses between these moments.
+func between(_ times: [Double]) -> [Double] { zip(times.dropFirst(), times).map { $0 - $1 } }
 
 /// Everything that was measured. Numbers and fixed names only, never a text that stood on the screen.
 final class Results {
-    struct Count { var sent = 0, arrived = 0, tries = 0 }
     /// What the scenes of this run are going to try. It is written down before the first of them, so that the report can name the values that are missing.
     var planned: [Plan] = []
     private var begun: [[String]: Int] = [:]
-    private var counts: [[String]: Count] = [:]
+    private var tries: [[String: Any]] = []
     private var times: [[String]: [Double]] = [:]
     private var notes: [[String]: Int] = [:]
     private var scenes: [[String: Any]] = []
@@ -42,29 +41,31 @@ final class Results {
         let all = Bench.plan.filter { habits.contains($0.habit) && $0.place == place }.flatMap { p in p.values.map { Turn(habit: p.habit, place: place, unit: p.unit, x: $0) } }
         return all.shuffled().map { ($0, begun[[$0.habit, place, String($0.x)], default: 0]) }.sorted { $0.1 < $1.1 }.map { $0.0 }
     }
-    /// One try: of `sent` things `arrived` came. Every try of every scene is stored here and nowhere else.
-    /// `pauses`: what each pause in it was meant to be and what it really was. If one came out longer, the try says nothing about the planned value: it is left out and noted.
-    /// `under`: only where the real time itself is known as a value: the try counts under this one.
-    func tried(_ t: Turn, pauses: [(meant: Double, real: Double)] = [], under: Double? = nil, sent: Int = 1, arrived: Int) {
+    /// One try: of `sent` things `arrived` came. Every try of every scene is stored here and nowhere else, with the time that it really was; report.js decides under which value it counts.
+    /// `real`: what the pause that the try is about really was. A row has several of them, and in the Calculator the time that each key was held, too.
+    func tried(_ t: Turn, real: [Double], hold: [Double]? = nil, beside: [Beside] = [], sent: Int = 1, arrived: Int) {
         begun[[t.habit, t.place, String(t.x)], default: 0] += 1
-        guard pauses.allSatisfy({ Hands.kept($0.real, $0.meant) }) else { note(t.place, "\(t.habit) came later than meant and was left out"); return }
-        let key = [t.habit, t.place, String(under ?? t.x), t.unit]; var c = counts[key] ?? Count()
-        c.sent += sent; c.arrived += min(sent, max(0, arrived)); c.tries += 1; counts[key] = c
+        func neat(_ all: [Double]) -> [Double] { all.map { ($0 * 100).rounded() / 100 } }
+        // If macOS didn't make one of the clicks or keys, there is no real time. Then none is written down, and the try is left out.
+        let known = (real + (hold ?? []) + beside.flatMap(\.real)).allSatisfy(\.isFinite)
+        var line: [String: Any] = ["habit": t.habit, "where": t.place, "unit": t.unit, "x": t.x, "real": known ? neat(real) : [], "sent": sent, "arrived": min(sent, max(0, arrived))]
+        if known, let hold { line["hold"] = neat(hold) }
+        if known, !beside.isEmpty { line["beside"] = beside.map { b in var one: [String: Any] = ["meant": b.meant, "real": neat(b.real)]; if let most = b.most { one["most"] = most }; return one } }
+        tries.append(line)
     }
     /// One look at the tree or one picture. How long it took stands beside the `late.*` times of the same place.
     func look<T>(_ kind: String, _ place: String, _ ask: () -> T) -> T { let t = now(), got = ask(); time("look." + kind, place, now() - t); return got }
-    func time(_ habit: String, _ place: String, _ ms: Double) { times[[habit, place], default: []].append((ms * 100).rounded() / 100) }
+    func time(_ habit: String, _ place: String, _ ms: Double) { if ms.isFinite { times[[habit, place], default: []].append((ms * 100).rounded() / 100) } }
     func note(_ place: String, _ why: String) { notes[[place, why], default: 0] += 1 }
     /// A scene that was played, and whether its time was over before all its tries were done.
     func scene(_ name: String, _ pass: Int, _ ms: Double, cut: Bool) { scenes.append(["scene": name, "pass": pass, "ms": Int(ms), "cut": cut]) }
-    var empty: Bool { counts.isEmpty && times.isEmpty }
+    var empty: Bool { tries.isEmpty && times.isEmpty }
     func plain() -> [String: Any] {
         func share(_ s: [Double], _ p: Double) -> Double { s[min(s.count - 1, Int(p * Double(s.count)))] }
         return [
             "scenes": scenes,
             "planned": planned.map { ["habit": $0.habit, "where": $0.place, "unit": $0.unit, "all": $0.values] as [String: Any] },
-            "counts": counts.sorted { ($0.key[0], $0.key[1], Double($0.key[2])!) < ($1.key[0], $1.key[1], Double($1.key[2])!) }.map { k, v in
-                ["habit": k[0], "where": k[1], "x": Double(k[2])!, "unit": k[3], "sent": v.sent, "arrived": v.arrived, "tries": v.tries] as [String: Any] },
+            "tries": tries,
             "times": times.sorted { ($0.key[0], $0.key[1]) < ($1.key[0], $1.key[1]) }.map { k, v in
                 let s = v.sorted()
                 return ["habit": k[0], "where": k[1], "unit": "ms", "n": s.count, "p10": share(s, 0.1), "p50": share(s, 0.5), "p90": share(s, 0.9), "max": s.last!, "all": v.count <= 400 ? v : stride(from: 0, to: v.count, by: v.count / 400 + 1).map { v[$0] }] as [String: Any] },

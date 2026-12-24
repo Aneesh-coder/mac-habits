@@ -4,7 +4,7 @@
    Writes into results/ and overwrites the last run there: rights.json (what the tool may do), run.json (what went wrong), quiet-1.json, busy-1.json ... (the numbers). */
 const { spawn } = require("node:child_process"), fs = require("node:fs"), path = require("node:path"), readline = require("node:readline");
 const MINUTE = 60_000;
-/** In a short run every minute is for the quiet Mac: one round through all scenes takes three to four. */
+/** In a short run every minute is for the quiet Mac: one round through all scenes takes three to five. */
 const loads = (minutes) => (minutes < 8 ? [["quiet", minutes]] : [["quiet", minutes / 2], ["busy", minutes / 2]]);
 const children = new Set();
 function start(command, args, stdio) { const child = spawn(command[0], [...command.slice(1), ...args], { stdio }); children.add(child); child.on("exit", () => children.delete(child)); child.on("error", () => children.delete(child)); return child; }

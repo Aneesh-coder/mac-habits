@@ -22,7 +22,8 @@ struct Bench {
         Plan(scene: "keys", habit: "keys.after.window", place: "appkit", unit: "ms", values: delays), Plan(scene: "textedit", habit: "keys.after.window", place: "textedit", unit: "ms", values: delays),
         Plan(scene: "keys", habit: "keys.every", place: "appkit", unit: "ms", values: [0, 1, 2, 5, 10, 20, 40]),
         Plan(scene: "sheets", habit: "sheet.click", place: "appkit", unit: "ms", values: delays), Plan(scene: "menus", habit: "menu.click", place: "appkit", unit: "ms", values: delays),
-        Plan(scene: "behind", habit: "click.behind", place: "appkit", unit: "click", values: [1]), Plan(scene: "behind", habit: "click.behind", place: "swiftui", unit: "click", values: [1]),
+        Plan(scene: "behind", habit: "click.behind", place: "raw", unit: "click", values: [1, 2]),
+        Plan(scene: "behind", habit: "click.behind", place: "appkit", unit: "click", values: [1, 2]), Plan(scene: "behind", habit: "click.behind", place: "swiftui", unit: "click", values: [1, 2]),
     ] + rowHolds.map { Plan(scene: "calculator", habit: row + String(Int($0)), place: "calculator", unit: "ms", values: [0, 10, 30, 60, 120, 250]) }
 
     /// How long a click must be held, on a bare view, an AppKit button and a SwiftUI button.
@@ -31,9 +32,9 @@ struct Bench {
         for t in results.turns(["click.hold"], place) where !late {
             windows.forget(); let real = Hands.click(windows.middle(id), hold: t.x)
             let came = id == "raw" ? windows.next(500, "up", id) : windows.next(500, "click", id)
-            results.tried(t, pauses: [(t.x, real.up - real.down)], arrived: came == nil ? 0 : 1)
+            results.tried(t, real: [real.up - real.down], arrived: came == nil ? 0 : 1)
             if let at = came?["t"] as? Double { results.time("click.arrives", place, at - real.up) }
-            wait(90)
+            rest(90)
         }
     }
     /// How close two clicks may follow each other, on another button and on the same one: from the end of the first to the beginning of the second.
@@ -41,10 +42,15 @@ struct Bench {
         Hands.insideWindow = window; let a = windows.middle(first)
         for t in results.turns(["click.gap.other", "click.gap.same"], place) where !late {
             let same = t.habit == "click.gap.same", b = same ? a : windows.middle(second)
-            windows.forget(); let one = Hands.click(a, hold: 40); if !same { Hands.mouse(.mouseMoved, b) }
-            wait(t.x); let two = Hands.click(b, hold: 40, move: false); wait(450)
-            let got = same ? windows.seen("click", first).count : min(1, windows.seen("click", first).count) + min(1, windows.seen("click", second).count)
-            results.tried(t, pauses: [(t.x, two.down - one.up)], sent: 2, arrived: got)
+            windows.forget()
+            let real = Hand.does { () -> (from: Double, to: Double) in
+                let one = Hands.click(a, hold: 40); if !same { Hands.mouse(.mouseMoved, b) }
+                Hand.wait(until: one.up + t.x); return (one.up, Hands.click(b, hold: 40, move: false).down)
+            }
+            func got() -> Int { same ? windows.seen("click", first).count : min(1, windows.seen("click", first).count) + min(1, windows.seen("click", second).count) }
+            until(450, every: 5) { got() >= 2 }; results.tried(t, real: [real.to - real.from], sent: 2, arrived: got())
+            // The next try comes later than any pause that is tried here.
+            rest(real.to + 360 - now())
         }
     }
     /// When two clicks are one double click: by time, by distance, and whether macOS counts by itself or believes the number in the event.
@@ -52,11 +58,18 @@ struct Bench {
         Hands.insideWindow = "kit"; let p = windows.middle("raw")
         for t in results.turns(["double.gap.uncounted", "double.gap.counted", "double.far.uncounted", "double.far.counted"], "raw") where !late {
             let far = t.unit == "px", pause = far ? 80 : t.x, q = CGPoint(x: p.x + (far ? t.x : 0), y: p.y)
-            windows.forget(); let one = Hands.click(p, hold: 30); if far { Hands.mouse(.mouseMoved, q) }
-            wait(pause); let two = Hands.click(q, hold: 30, clicks: t.habit.hasSuffix(".counted") ? 2 : 1, move: false); wait(120)
+            windows.forget()
+            let real = Hand.does { () -> (from: Double, to: Double) in
+                let one = Hands.click(p, hold: 30); if far { Hands.mouse(.mouseMoved, q) }
+                Hand.wait(until: one.up + pause); return (one.down, Hands.click(q, hold: 30, clicks: t.habit.hasSuffix(".counted") ? 2 : 1, move: false).down)
+            }
+            until(150, every: 5) { windows.seen("down", "raw").count >= 2 }
             let counted = windows.seen("down", "raw").contains { ($0["n"] as? Int ?? 0) >= 2 }
-            // The first press belongs to the time between the two, too.
-            results.tried(t, pauses: [(30, one.up - one.down), (pause, two.down - one.up)], arrived: counted ? 1 : 0); wait(650)
+            // The first press belongs to the time between the two, too: had it lasted longer than its 30 ms, the pause was so much longer. For the distance the time only has to be far from the limit.
+            let gap = real.to - real.from - 30, most = NSEvent.doubleClickInterval * 1000 * 0.6
+            results.tried(t, real: [far ? t.x : gap], beside: far ? [Beside(meant: pause, real: [gap], most: most)] : [], arrived: counted ? 1 : 0)
+            // Until the next one can't be taken for a third click of this one.
+            rest(real.to + NSEvent.doubleClickInterval * 1000 + 120 - now())
         }
     }
     /// After a click: when the app has done it, when the accessibility tree says so, when the picture shows it.
@@ -79,7 +92,7 @@ struct Bench {
         }
         if label != nil { if let s = seen { results.time("late.tree", place, s - done) } else { results.note(place, "tree never said it") } }
         if old != nil { if let d = drawn { results.time("late.picture", place, d - done) } else { results.note(place, "picture never showed it") } }
-        wait(80)
+        rest(80)
     }
     /// Letters typed soon after a window was asked for, and letters typed fast into a box that is ready.
     func keys() {
@@ -88,36 +101,39 @@ struct Bench {
             windows.ask(["do": "clear"], "clear")
             if t.habit == "keys.every" {
                 // The try before may have left another window in front.
-                windows.ask(["do": "front", "window": "kit"], "front"); windows.ask(["do": "focus"], "focus"); wait(60)
-                windows.forget(); let pauses = Hands.letters(12, every: t.x, hold: 0); wait(300)
-                results.tried(t, pauses: pauses, sent: 12, arrived: windows.seen("text", "text").last?["right"] as? Int ?? 0)
+                windows.ask(["do": "front", "window": "kit"], "front"); windows.ask(["do": "focus"], "focus"); rest(60); windows.forget()
+                let times = Hands.letters(12, every: t.x, hold: 0); func right() -> Int { windows.seen("text", "text").last?["right"] as? Int ?? 0 }
+                until(300, every: 10) { right() == 12 }; results.tried(t, real: between(times), sent: 12, arrived: right())
                 continue
             }
             windows.ask(["do": "focus"], "focus"); windows.forget()
-            let order = Hands.click(windows.middle("open"), hold: 40); wait(t.x); Hands.insideWindow = "extra"; let pauses = Hands.letters(8, every: 12, after: t.x, from: order.up); wait(300); Hands.insideWindow = "kit"
-            results.tried(t, pauses: pauses, sent: 8, arrived: windows.seen("text", "new").last?["right"] as? Int ?? 0)
+            let real = Hand.does { () -> (from: Double, to: [Double]) in
+                let order = Hands.click(windows.middle("open"), hold: 40); Hands.insideWindow = "extra"; return (order.up, Hands.letters(8, every: 12, from: order.up + t.x))
+            }
+            func right() -> Int { windows.seen("text", "new").last?["right"] as? Int ?? 0 }
+            until(300, every: 10) { right() == 8 }; Hands.insideWindow = "kit"
+            results.tried(t, real: [real.to[0] - real.from], beside: [Beside(meant: 12, real: between(real.to), most: nil)], sent: 8, arrived: right())
             if let a = windows.seen("click", "open").first?["t"] as? Double, let b = windows.seen("opened").first?["t"] as? Double { results.time("window.opens", "appkit", b - a) }
         }
         windows.ask(["do": "clear"], "clear")
     }
-    /// Under which value a try counts: the one that was meant if the click came in time, otherwise the time that it really was, in steps of 10 ms.
-    static func delay(meant: Double, real: Double) -> Double { Hands.kept(real, meant, within: 10) ? meant : (real / 10).rounded() * 10 }
     /// A sheet comes with a movement. From when on does its button take a click? The time runs from the moment the app was asked for the sheet.
     func sheets() {
-        func open() -> Double? {
-            Hands.insideWindow = "kit"; windows.ask(["do": "clear"], "clear"); wait(350); windows.forget()
-            Hands.click(windows.middle("sheet"), hold: 40); return windows.next(1500, "click", "sheet")?["t"] as? Double
-        }
+        func ready() { Hands.insideWindow = "kit"; windows.ask(["do": "clear"], "clear"); rest(350); windows.forget() }
+        func open() -> Double? { Hands.click(windows.middle("sheet"), hold: 40); return windows.next(1500, "click", "sheet")?["t"] as? Double }
         // Once without a click, until it stands still. Where its button is then is what somebody aims at, and it is the same place each time. So nothing has to be asked between the order and the click.
-        guard open() != nil, windows.next(1500, "sheet") != nil else { results.note("appkit", "no sheet"); return }
-        wait(900); if let l = windows.ask(["do": "places"], "places") { windows.learn(l) }
+        ready(); guard open() != nil, windows.next(1500, "sheet") != nil else { results.note("appkit", "no sheet"); return }
+        rest(900); if let l = windows.ask(["do": "places"], "places") { windows.learn(l) }
         let ok = windows.middle("ok")
         for t in results.turns(["sheet.click"], "appkit") where !late {
-            guard let asked = open() else { results.note("appkit", "no sheet"); continue }
-            wait(asked + t.x - 4 - now()); Hands.insideWindow = "sheet"; let real = Hands.click(ok, hold: 40)
-            results.tried(t, under: Bench.delay(meant: t.x, real: real.down - asked), arrived: windows.next(500, "click", "ok") == nil ? 0 : 1)
+            ready()
+            let real = Hand.does { () -> Double? in
+                guard let asked = open() else { return nil }
+                Hands.mouse(.mouseMoved, ok); Hands.insideWindow = "sheet"; Hand.wait(until: asked + t.x); return Hands.click(ok, hold: 40, move: false).down - asked
+            }
+            if let real { results.tried(t, real: [real], arrived: windows.next(500, "click", "ok") == nil ? 0 : 1) } else { results.note("appkit", "no sheet") }
         }
-        Hands.insideWindow = "kit"; windows.ask(["do": "clear"], "clear"); wait(350)
+        Hands.insideWindow = "kit"; windows.ask(["do": "clear"], "clear"); rest(350)
     }
     /// The menu bar: how long until the entries are there, and from when on one takes a click. The time runs from the end of the click on the menu's name.
     func menus() {
@@ -127,27 +143,36 @@ struct Bench {
             let t = Hands.click(head, hold: 40)
             if let shown = until(1500, { !windowsOnScreen(windows.pid, layer: 101).isEmpty }) { results.time("menu.opens", "appkit", shown - t.down) } else { results.note("menu", "no menu on the screen") }
             // Its place is asked for here and not between the two clicks below, where the question would take time that nobody counts.
-            wait(200); entry = Tree.find(tools) { Tree.text($0, "AXTitle") == "Two" }.flatMap { Tree.frame($0) }.map { CGPoint(x: $0.midX, y: $0.midY) } ?? entry
-            Hands.key(53); wait(300)
+            rest(200); entry = Tree.find(tools) { Tree.text($0, "AXTitle") == "Two" }.flatMap { Tree.frame($0) }.map { CGPoint(x: $0.midX, y: $0.midY) } ?? entry
+            Hands.key(53); rest(300)
         }
         guard let entry else { results.note("menu", "entry not in the tree"); return }
         for t in results.turns(["menu.click"], "appkit") where !late {
-            windows.forget(); let name = Hands.click(head, hold: 40); wait(name.up + t.x - 4 - now()); let real = Hands.click(entry, hold: 40)
+            windows.forget()
+            let real = Hand.does { () -> Double in
+                let name = Hands.click(head, hold: 40); Hands.mouse(.mouseMoved, entry); Hand.wait(until: name.up + t.x); return Hands.click(entry, hold: 40, move: false).down - name.up
+            }
             let came = windows.next(700, "menu") != nil
-            results.tried(t, under: Bench.delay(meant: t.x, real: real.down - name.up), arrived: came ? 1 : 0)
+            results.tried(t, real: [real], arrived: came ? 1 : 0)
             if !came { Hands.key(53) }
-            wait(250)
+            rest(250)
         }
     }
-    /// The first click into a window that isn't in front: does the button take it, or does the window only come forward?
+    /// The first click into a window that isn't in front: does the button take it, or does macOS use it up to bring the window forward? Then the second one arrives.
+    /// The bare view asks macOS for the first click (Windows.swift). If it gets it, the other places were clicked rightly, too.
     func behind(_ finder: NSRunningApplication?) {
         guard let finder, !late else { return }
-        for (place, id, window) in [("appkit", "a", "kit"), ("swiftui", "s-a", "swift")] {
-            Tree.raise(windows.pid, window == "kit" ? "Habits AppKit" : "Habits SwiftUI"); wait(200)
+        for (place, id, window) in [("raw", "raw", "kit"), ("appkit", "a", "kit"), ("swiftui", "s-a", "swift")] {
+            Tree.raise(windows.pid, window == "kit" ? "Habits AppKit" : "Habits SwiftUI"); rest(200)
             if !Tree.raise(finder.processIdentifier) { results.note(place, "other app did not come to the front"); continue }
-            wait(200); windows.forget(); Hands.click(windows.middle(id), hold: 40)
-            let came = windows.next(700, "click", id) != nil
-            for t in results.turns(["click.behind"], place) { results.tried(t, arrived: came ? 1 : 0) }
+            rest(200); let p = windows.middle(id)
+            // A window of the other app over the button would take the click, and it would look as if the button had not.
+            if ownerOnTop(at: p) != windows.pid { results.note(place, "a window of another app lay over the button behind, so it was not clicked"); continue }
+            for t in results.turns(["click.behind"], place).sorted(by: { $0.x < $1.x }) {
+                windows.forget(); Hands.click(p, hold: 40); let came = windows.next(700, id == "raw" ? "up" : "click", id) != nil
+                if t.x == 2, !came { results.note(place, "the second click into the window behind did not arrive either, so the place of the button is in doubt") }
+                results.tried(t, real: [t.x], arrived: came ? 1 : 0); rest(600)
+            }
         }
     }
 }
