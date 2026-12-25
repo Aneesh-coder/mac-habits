@@ -77,6 +77,10 @@ test("only harmless controls are chosen, each once, and only with a way back", (
   const twin = [{ role: "AXButton", name: "A", in: null, at: [0, 0], size: [9, 9] }, { role: "AXButton", name: "A", in: null, at: [90, 0], size: [9, 9] }]; assert.equal(tries.nearest(twin, { role: "AXButton", name: "A", at: [80, 0] }), twin[1]); assert.equal(tries.nearest(twin, { role: "AXLink", name: "A" }), undefined);
   assert.equal(tries.again(elements, elements[7]), "one"); assert.equal(tries.again([], elements[7]), "none"); assert.equal(tries.again([...elements, elements[7]], elements[7]), "several"); assert.equal(tries.again(elements, { role: "AXButton", name: "" }), "it has no name");
 });
+test("the number of a web page's stepper is read from its field, because the stepper itself always says 0", () => {
+  const web = [{ i: 0, in: null, role: "AXTextField", name: "Copies", value: "2", at: [88, 377] }, { i: 1, in: 0, role: "AXIncrementor", name: "", value: 0, at: [100, 378] }, { i: 2, in: 1, role: "AXIncrementorArrow", sub: "AXIncrementArrow", name: "Up" }]; assert.equal(tries.stepped(web[2], web), web[0]);
+  const own = [{ i: 0, in: null, role: "AXGroup", name: "" }, { i: 1, in: 0, role: "AXIncrementor", name: "", value: 4, at: [100, 378] }, { i: 2, in: 1, role: "AXButton", sub: "AXIncrementArrow", name: "" }]; assert.equal(tries.stepped(own[2], own), own[1]);
+});
 test("what came of a try, in one line", () => {
   assert.deepEqual(tries.line("click", { ms: 31.26, under: "itself", was: "Value 0", is: "Value 1", alive: true }), { how: "click", did: "worked", ms: 31.3, state: ["Value 0", "Value 1"] });
   assert.deepEqual(tries.line("AXPress", { ms: null, code: "no answer in time", alive: false }), { how: "AXPress", did: "nothing seen", answer: "no answer in time", gone: true }); assert.deepEqual(tries.line("click", { error: "not on the screen" }), { how: "click", did: "not tried", why: "not on the screen" });

@@ -2,7 +2,11 @@
 
 How do Macs take the clicks and keys that a program sends? Tests of user interfaces are full of guessed pauses: 50 ms here, half a second there. This tool measures instead of guessing. It clicks and types on a real macOS again and again, with many different pauses, and counts what arrived.
 
-There is a second tool in here, [the atlas](#the-atlas): how do the apps of macOS look to a program that reads the accessibility tree?
+There are three more tools in here:
+
+- [the atlas](#the-atlas): how do the apps of macOS look to a program that reads the accessibility tree?
+- [pages](#pages): how late is a web page in Safari, and what does the tree say while it still loads?
+- [tries](#tries): what do the controls of the apps do, and what gets lost when the next step comes too soon?
 
 ## What it measures
 
@@ -90,7 +94,7 @@ Whoever writes tests of user interfaces works with the accessibility tree: it sa
 
 A job ends after 20 minutes at the latest; the visit itself has 12 of them. `all` with `all` are 30 jobs.
 
-The atlas is new. Its limits are planned, not measured, and the names of menus and pages were looked up on macOS 27, so expect some states marked "not reached" on the others. Begin with `macos-26` and one part.
+The first runs, on 24 December 2026, wrote down 804 states on the five kinds of Mac; 40 of them are marked "not reached", about half of those on `macos-26-intel`, where many apps did not come to the front, so that it came to only half of its states. Begin with `macos-26` and one part.
 
 **On a Mac of your own**, only if it is there for tests: the atlas opens apps and ends them, also those that were open before, and types. It leaves behind what it made: a note, a sticky note, a reminder, an event, a contact, a playlist, a shortcut, a board, perhaps a small file in Downloads, and other settings of some views.
 
@@ -146,9 +150,75 @@ A state has:
 
 In all texts the names of the Mac and its user, the serial number and addresses of networks are replaced before anything is written. **Pictures can't be cleaned like that.** Pages that are known to show the name or the number of the Mac have none, but others may show what is on that Mac: on GitHub an empty one, on your own whatever is there. Look through them before you pass them on.
 
+## Pages
+
+Whoever tests a web page in Safari from the outside waits: for the address, for the title, for the first words, for a button that can be clicked. How long, and what happens to a click or to letters that come before the page is ready?
+
+    ./run.sh build atlas
+    ./run.sh pages own --this-mac-is-only-for-tests
+    ./run.sh pages public --this-mac-is-only-for-tests
+    ./run.sh told
+
+On GitHub: Actions, Pages, Run workflow. It never starts by itself; a job ends after 20 minutes at the latest. The same `seed` gives the same order.
+
+**Its own pages** come from a small server on the same Mac, so it is known when the server was asked and when it answered: a light page, a heavy one that keeps the processor busy, one whose late part pushes the link down, a long list, a form, a page that changes without a new address, one whose picture never comes, one that never ends, one with a question that comes late and lies over everything, and a button whose script comes later than the button. They are opened by typing the address, by a link, in a tab of their own, by macOS, and by going back. In some visits there is one click or twelve letters at a moment that was set before. The page tells the server what it got. [explore/plan.js](explore/plan.js) has the list.
+
+**Public pages**: fifteen that everybody may read without an account, three visits each, at least 45 seconds between two visits to one site. The tool reads robots.txt first and leaves out what it doesn't allow, or when there is no answer or a refusal. The pages themselves are opened by Safari, so a site sees an ordinary Safari and not the name of this tool. With several kinds of Mac the jobs run one after the other, never two at once. Nothing is filled in and nothing is agreed to: a question about cookies stays where it is, and a link is only clicked if nothing lies over it. A site that wants to know who is there is left alone from then on. The first visit only looks; the later ones click one link that leads to another page of the same site; links that begin something (edit, create, shop, contact and the like) are left out. Of the page's words only the name of this link is kept.
+
+Each visit is one line in `pages-results/pages.jsonl`:
+
+| key | what |
+|---|---|
+| `page`, `way`, `act`, `visit` | what was opened, how, what was done meanwhile, and which round it was |
+| `ms` | from the order (Return went down, the click ended, macOS was asked; for going back, `cmd+[` was let go, 30 ms after it was pressed): `field`: the address field says something new. `url`: the page itself has its address. `title`: the window has the title that it keeps. `text`: the first words are in the tree. `aim`: the link, button or field that is aimed at is in the tree and on the screen; `aimStill`: since when it stays in its place. `loaded`: Safari says that the page is loaded. `still`: the last change of anything. Empty: it never came |
+| `server` | when the server was asked and when it answered, and when the page said that it was read, loaded and had its late part. Less than 0: Safari asked while the address was still being typed |
+| `while` | what the tree said when the address, the first words and the link came: whether the title was right already, whether the page called itself loaded, and how much of the page was there (`share`) |
+| `click` | who got the click: the aim, the page before, what lay over it, something else, nobody; whether it did what it should (`did`; empty: nobody can tell). `at`: when the button really went down; Safari has to answer before it can be clicked, so this can be later than `act` says, and the tables show by how much. `under`: what macOS found at that place, on public pages right before the click, on the own ones when the link was first seen. `ms`: from pressing down until the page's word was at the server, so the 40 ms for which the button is held are in it |
+| `letters` | how many of the letters arrived, and in which field |
+| `blind` | for so many ms after the order nobody looked. Such a visit has only the times of `server`, to compare them with those of the visits that were looked at |
+| `look`, `silent` | how long the small and the large looks took, and looks that took longer than a quarter of a second, because Safari didn't answer |
+
+What came in the tree is seen only by the next look after it. Address, title, field and `loaded` come from the small looks, so they can be too late by one of those and by a large one that was just running. The words, the aim and the share come from the large looks, which rest as long as the last one took: they can be too late by two large looks and more (`look` has both).
+
+Looking is not free: Safari answers every question itself, while it should show the page. So three of the own pages are also opened without a look for the first 2.5 seconds, and the tables put beside each other when the page called itself loaded, with and without. If the two differ, the other times are too long by about as much. What it costs Safari to keep the tree up to date at all is not in this: it probably goes on with that once somebody has asked.
+
+On the own pages the page itself says who got a click. "Nobody" means that no page said anything within 1.5 seconds; Safari's own bars and pages that aren't from here say nothing. On public pages only the address tells: "the aim" when it is the one that the link names, "another page than the link says" when the site leads on to somewhere else, and "nobody saw it" when nothing came for 3 seconds, which can also be a slow site. Later visits to a public page can be faster than the first, because Safari remembers.
+
+## Tries
+
+It goes through the places and states of the atlas and takes harmless steps there: opens menus and closes them, shows and hides sidebars, changes tabs, unfolds, chooses rows, scrolls, types into fields and takes it back, presses two digits of the Calculator.
+
+    ./run.sh tries 3 --this-mac-is-only-for-tests
+    ./run.sh tries textedit,calculator --seed 7 --this-mac-is-only-for-tests
+    ./run.sh told
+
+On GitHub: Actions, Tries, Run workflow, with one of 6 parts. It leaves behind what the atlas leaves behind, and other settings of some views. Notes, Stickies, Contacts and Reminders save at once what is typed; if the words could not be taken back, the notes of the run say so.
+
+Each control is tried at three speeds. **fast**: the next step comes 0 ms after the one before, a click is held for 15 ms, a letter comes every 10 ms. **quick**: 150, 40 and 30 ms. **calm**: 500, 80 and 90 ms, or when everything stands still. So "fast" shows what gets lost when nobody waits, and "calm" what the control does when it is left its time.
+
+What is left alone: everything that is called Delete, Send, Buy, Sign In, Allow, Erase, Share, Publish or the like ([explore/names.js](explore/names.js) has the words), every control for which nobody knows the way back, System Settings, the settings of an app as far as typing goes, and fields for passwords and web addresses. Words are only typed and rows only chosen in apps that ask nobody on the net for them. Before a control is clicked macOS is asked what lies there; if it is something else, nothing is clicked (only on the tool's own page it is clicked all the same). At "fast" there is no time to ask again before the second click. If a question comes, it is answered with Escape, and nothing more is tried there.
+
+Each try is one line in `tries-results/tries.jsonl`, with the same keys for all apps:
+
+| key | what |
+|---|---|
+| `app`, `os`, `arch`, `seed`, `place`, `state` | where it was. Whoever learns something from these lines can keep whole apps, or a whole macOS, apart to see whether it is also true there |
+| `kind`, `role`, `name`, `id` | what was tried |
+| `speed`, `pause`, `steps` | how fast, and what was done when, in ms since the end of the first step |
+| `before`, `after` | the screen before and after, a file in `screens/` each: a list with role, kind, name, identifier, value, place, size, marks and holder of each element |
+| `ms` | from the last step: `first` until something changed, `still` until nothing changed any more |
+| `states` | what the control said about itself meanwhile |
+| `news`, `came`, `went`, `changed` | the difference between the two screens: numbers, and the first six of each |
+| `promise`, `kept`, `why` | what the name promises and whether it happened: true, false, or empty when nobody can tell, for example when a menu was closed again so fast that nobody saw it open |
+| `letters` | how many letters were sent and how many arrived |
+
+`./run.sh told` makes tables of both, and `node explore/report.js <folder ...>` joins the artifacts of several runs.
+
+Both tools are new and have never run on a Mac when this was written: their limits are planned, not measured. Begin with `macos-26` and the own pages.
+
 ## Tests
 
-`./run.sh test` runs all tests that need no screen. The atlas's walk is played there against a pretended Mac.
+`./run.sh test` runs all tests that need no screen. The atlas's walk, the pages and the tries are played there against a pretended Mac.
 
 ## Licence
 

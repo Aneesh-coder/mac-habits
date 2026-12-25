@@ -104,11 +104,14 @@ enum Look {
 
     // MARK: Since when does it stand still?
     /// The shape of the tree as one number: which parts there are and where, not what they say, so that a clock can stand still, too. `n`: how many parts were looked at.
-    static func mark(_ tops: [AXUIElement], most: Int = 700) -> (mark: String, n: Int) {
-        var line = tops, i = 0, sum = Hasher()
+    /// `values`: also what they say, whether they are chosen, open or gray.
+    static let worth = ["AXValue", "AXTitle", "AXSelected", "AXExpanded", "AXDisclosing", "AXEnabled"]
+    static func mark(_ tops: [AXUIElement], most: Int = 700, values: Bool = false) -> (mark: String, n: Int) {
+        var line = tops, i = 0, sum = Hasher(); let names = ["AXRole", "AXPosition", "AXSize", "AXChildren"] + (values ? worth : [])
         while i < line.count, i < most {
-            if let v = many(line[i], ["AXRole", "AXPosition", "AXSize", "AXChildren"]) {
+            if let v = many(line[i], names) {
                 let role = v[0] as? String ?? ""; sum.combine(role)
+                for one in v.dropFirst(4) { sum.combine(plain(one).map { "\($0)" } ?? "") }
                 if let r = place(v[1], v[2]) { sum.combine(whole(r.minX)); sum.combine(whole(r.minY)); sum.combine(whole(r.width)); sum.combine(whole(r.height)) }
                 if !["AXColumn", "AXScrollBar"].contains(role), line.count < most { line += kids(v[3]) }
             }
@@ -118,10 +121,10 @@ enum Look {
     }
     /// Looks again and again. `first`: how long after `from` it was no longer as `before`; `still`: how long after `from` the last change was seen, when nothing came for `quiet` ms after it. `look`: how long one look took; both can be too long by one.
     /// When nothing changes at all it waits `patience` ms for a beginning, and in any case it looks for `least` ms.
-    static func settle(_ roots: [[String: Any]], from: Double, before: String?, quiet: Double, patience: Double, least: Double, limit: Double) -> [String: Any] {
+    static func settle(_ roots: [[String: Any]], from: Double, before: String?, quiet: Double, patience: Double, least: Double, limit: Double, values: Bool = false) -> [String: Any] {
         let end = now() + limit; var last = "", since = now(), first: Double?, n = 0, looks = 0, spent = 0.0, still = false
         while true {
-            let t = now(), got = mark(tops(roots)); spent += now() - t; looks += 1; n = got.n
+            let t = now(), got = mark(tops(roots), values: values); spent += now() - t; looks += 1; n = got.n
             if n > 0, first == nil, got.mark != before { first = now() }
             if got.mark != last { last = got.mark; since = now() } else if n > 0, now() - since >= quiet, now() - from >= least, first != nil || now() - from > patience { still = true; break }
             if now() > end { break }

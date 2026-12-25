@@ -20,8 +20,9 @@ const HARMLESS = [
 /** The number that a stepper changes: its own value, or the field next to it. */
 function stepped(e, all) {
   const up = e.in === null ? null : all[e.in]; if (!up) return null;
-  if (up.role === "AXIncrementor" && up.value !== undefined) return up;
+  // On a web page the stepper lies in its field and says 0 whatever the number is, so the field comes first.
   const over = up.in === null ? null : all[up.in]; if (FIELD.test(over?.role)) return over;
+  if (up.role === "AXIncrementor" && up.value !== undefined) return up;
   const far = (o) => Math.abs(o.at[0] - up.at[0]) + Math.abs(o.at[1] - up.at[1]);
   return up.at ? all.filter((o) => FIELD.test(o.role) && o.in === up.in && o.at).sort((a, b) => far(a) - far(b))[0] ?? null : null;
 }

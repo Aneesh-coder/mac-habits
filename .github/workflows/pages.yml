@@ -1,0 +1,71 @@
+# How late is a web page in Safari on a real Mac? Opens pages of its own from the same machine, or fifteen public ones, and writes down what the accessibility tree says when.
+# Started by hand only (Actions, Pages, Run workflow). One job for each kind of Mac and each set, 20 minutes at most.
+# The public pages are opened three times at a calm pace, only as their robots.txt allows. Nothing is filled in there and nothing is agreed to.
+name: Pages
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: Which kind of Mac
+        type: choice
+        options: [macos-26, macos-15, xcode-27, macos-15-intel, macos-26-intel, all]
+        default: macos-26
+      set:
+        description: Its own pages, public ones, or both
+        type: choice
+        options: [own, public, all]
+        default: own
+      seed:
+        description: A number. The same one gives the same order of things; empty means by chance
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  mac:
+    name: ${{ matrix.kind }}, ${{ matrix.set }} pages
+    strategy:
+      fail-fast: false
+      # Public pages: one Mac after the other, so that no site has several visitors at once.
+      max-parallel: ${{ inputs.set == 'own' && 5 || 1 }}
+      matrix:
+        kind: ${{ fromJSON(inputs.kinds == 'all' && '["macos-15","macos-26","xcode-27","macos-15-intel","macos-26-intel"]' || format('["{0}"]', inputs.kinds)) }}
+        set: ${{ fromJSON(inputs.set == 'all' && '["own","public"]' || format('["{0}"]', inputs.set)) }}
+    runs-on: ${{ matrix.kind }}
+    timeout-minutes: 20
+    # The steps before the upload may take 17 minutes together, so the upload always gets its turn.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+      - name: Build
+        id: build
+        timeout-minutes: 3
+        run: ./run.sh build atlas
+      - name: Open the pages
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        env:
+          WHAT: ${{ matrix.set }}
+          SEED: ${{ inputs.seed }}
+        run: ./run.sh pages "$WHAT" --minutes 11 ${SEED:+--seed "$SEED"}
+      # From here on everything runs whatever happened before.
+      - name: Tables
+        if: always()
+        timeout-minutes: 1
+        run: ./run.sh told | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pages-${{ matrix.kind }}-${{ matrix.set }}
+          path: pages-results
+          if-no-files-found: warn
+          retention-days: 30
+      # Red only means: a right is missing or nothing was written down. What there is, is in the artifact all the same.
+      - name: Is anything missing?
+        if: always()
+        run: node explore/report.js pages-results --missing

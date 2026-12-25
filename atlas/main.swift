@@ -33,7 +33,12 @@ func take(_ o: [String: Any]) -> [String: Any] {
         let p = o["place"] as? [Double] ?? [], all = NSScreen.screens.first?.frame ?? .zero
         return picture(text("file"), p.count == 4 ? CGRect(x: p[0], y: p[1], width: p[2], height: p[3]).intersection(all) : all, wide: Int(number("wide", 800)))
     case "keys": return Act.chord(text("keys"))
-    case "type": return Act.type(text("text"))
+    case "type": return Act.type(text("text"), every: number("every", 24))
+    // For explore/: a page from the order until it stands still, and several actions with exact pauses.
+    case "clock": return ["at": now()]
+    case "load": return Page.load(o, pid)
+    case "links": return Page.links(pid, limit: number("limit", 5000))
+    case "steps": return Steps.run(o["steps"] as? [[String: Any]] ?? [], watch: one("watch", Look.refs), pid: pid, roots: roots, quiet: number("quiet", 350), patience: number("patience", 900), limit: number("limit", 4000), menu: o["menu"] as? Bool == true, anyway: o["anyway"] as? Bool == true)
     case "choose":
         guard let item = one("ref", Look.items) else { return ["error": "no such menu item"] }
         let did = Act.perform(item, "AXPress"); return ["at": did.at, "code": did.code()]

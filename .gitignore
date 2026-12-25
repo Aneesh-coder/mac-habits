@@ -2,4 +2,6 @@ habits
 results/
 atlas/driver
 atlas-results/
+pages-results/
+tries-results/
 .DS_Store

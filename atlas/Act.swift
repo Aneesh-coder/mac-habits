@@ -4,14 +4,14 @@ import AppKit
 enum Act {
     // MARK: Keys, on the American keyboard that a new Mac has
     static let codes: [String: CGKeyCode] = {
-        var all: [String: CGKeyCode] = ["return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        var all: [String: CGKeyCode] = ["return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pageup": 116, "pagedown": 121, "forwarddelete": 117,
                                         "-": 27, "=": 24, "[": 33, "]": 30, "\\": 42, ";": 41, "'": 39, ",": 43, ".": 47, "/": 44, "`": 50]
         for (letter, code) in zip("asdfhgzxcv", 0...9) { all[String(letter)] = CGKeyCode(code) }
         for (letter, code) in [("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("9", 25), ("7", 26), ("8", 28), ("0", 29), ("o", 31), ("u", 32), ("i", 34), ("p", 35), ("l", 37), ("j", 38), ("k", 40), ("n", 45), ("m", 46)] { all[letter] = CGKeyCode(code) }
         return all
     }()
     /// Arrows and the keys around them say more than their number on a real keyboard, and macOS's own shortcuts (Control and Up for Mission Control) look at that.
-    static func extra(_ code: CGKeyCode) -> CGEventFlags { (123...126).contains(code) ? [.maskSecondaryFn, .maskNumericPad] : [115, 116, 119, 121].contains(code) ? .maskSecondaryFn : [] }
+    static func extra(_ code: CGKeyCode) -> CGEventFlags { (123...126).contains(code) ? [.maskSecondaryFn, .maskNumericPad] : [115, 116, 117, 119, 121].contains(code) ? .maskSecondaryFn : [] }
     static let holds: [(name: String, code: CGKeyCode, flag: CGEventFlags)] = [("ctrl", 59, .maskControl), ("alt", 58, .maskAlternate), ("shift", 56, .maskShift), ("cmd", 55, .maskCommand)]
     /// "cmd+shift+n". The keys that are held go down first and come up last, as on a keyboard: macOS's own shortcuts look at them.
     static func chord(_ text: String) -> [String: Any] {
@@ -28,14 +28,14 @@ enum Act {
         return ["at": at]
     }
     /// Words, letter by letter, whatever keyboard is set.
-    static func type(_ text: String) -> [String: Any] {
+    static func type(_ text: String, every: Double = 24) -> [String: Any] {
         let at = Hand.does { () -> Double in
             for c in text {
                 let units = Array(String(c).utf16)
                 for down in [true, false] {
                     guard let e = CGEvent(keyboardEventSource: Hands.source, virtualKey: c == "\n" ? 36 : c == "\t" ? 48 : 0, keyDown: down) else { continue }
                     if c != "\n", c != "\t" { e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
-                    e.flags = []; e.post(tap: .cghidEventTap); Hand.wait(12)
+                    e.flags = []; e.post(tap: .cghidEventTap); Hand.wait(every / 2)
                 }
             }
             return now()
